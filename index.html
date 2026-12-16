@@ -2,6 +2,11 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Prompter">
+<meta name="theme-color" content="#000000">
+<link rel="manifest" href="manifest.json">
 <title>Teleprompter camera</title>
 <style>
 :root{--acc:#ffd400;--ink:#fff}
@@ -27,6 +32,11 @@ input[type=range]{width:90px;accent-color:var(--acc)}
 #sel{max-width:44vw}
 #time{position:fixed;right:12px;top:calc(46% + 8px);background:#e5192d;border-radius:6px;padding:2px 8px;font-weight:700;font-size:14px;display:none}
 .recording #time{display:block}.recording .hide-rec{display:none}
+body:not(.menu) #bar>*:not(#rec):not(#more){display:none}
+body:not(.menu) #bar{background:none}
+#more{width:44px;height:44px;border-radius:50%;padding:0;font-size:22px;line-height:1;position:absolute;right:14px;bottom:calc(24px + env(safe-area-inset-bottom))}
+.recording #more,.menu #more{display:none}
+body.recording #bar>#slow,body.recording #bar>#fast{display:inline-block}
 #count{position:fixed;inset:0;display:none;place-items:center;font-size:34vmin;font-weight:800;color:var(--acc);text-shadow:0 4px 20px #000}
 #start,#done{position:fixed;inset:0;display:grid;place-items:center;background:rgba(0,0,0,.86);padding:24px;text-align:center}
 #start div,#done div{max-width:420px}
@@ -48,12 +58,13 @@ input[type=range]{width:90px;accent-color:var(--acc)}
  <label class="hide-rec">Speed <input id="spd" type="range" min="3" max="60" value="18"></label>
  <button id="slow" aria-label="Slower">− slower</button>
  <button id="rec" aria-label="Record"><i></i></button>
+ <button id="more" aria-label="Show menu">⋯</button>
  <label class="hide-rec">Text <input id="size" type="range" min="18" max="60" value="28"></label>
  <button id="fast" aria-label="Faster">faster +</button>
  <button id="flip" class="hide-rec">Flip camera</button>
  <button id="top" class="hide-rec">Restart</button>
 </div>
-<div id="start"><div><h1>Teleprompter camera</h1><p>Your script scrolls at the top, right under the front camera, while the page records you. Tap below, then allow the camera and microphone.</p><button class="big" id="go">Turn on camera</button><p id="err"></p></div></div>
+<div id="start"><div><h1>Teleprompter camera</h1><p>Your script scrolls at the top, right under the front camera, while the page records you. Tap below, then allow the camera and microphone.</p><p>Tap the screen to show or hide the menu. For full screen with no browser bars: Share &rarr; <b>Add to Home Screen</b>, then open it from the new icon.</p><button class="big" id="go">Turn on camera</button><p id="err"></p></div></div>
 <div id="done"><div><h1>Recording finished</h1><video id="pv" controls playsinline></video><p id="hint"></p><a class="big" id="save" download>Save video</a><button class="big" id="share">Save to Photos</button><button class="big" id="again" style="background:#333;color:#fff">Record again</button></div></div>
 <script>
 {
@@ -78,11 +89,12 @@ async function camOn(){
   stream=await navigator.mediaDevices.getUserMedia({video:v,audio:a});
   cam.srcObject=stream; cam.classList.toggle('back',facing!=='user');
 }
-$('go').onclick=async()=>{try{await camOn();$('start').style.display='none'}catch(e){$('err').textContent='The camera could not start: '+(e.name||e)+'. Check that this page is allowed to use the camera and microphone in your browser settings.'}};
+$('go').onclick=async()=>{try{const de=document.documentElement;(de.requestFullscreen||de.webkitRequestFullscreen)?.call(de)?.catch?.(()=>{})}catch(e){}
+  try{await camOn();$('start').style.display='none'}catch(e){$('err').textContent='The camera could not start: '+(e.name||e)+'. Check that this page is allowed to use the camera and microphone in your browser settings.'}};
 $('flip').onclick=async()=>{facing=facing==='user'?'environment':'user';try{await camOn()}catch(e){}};
 function pick(){const m=['video/mp4;codecs=avc1.42E01E,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'];
   for(const t of m){try{if(window.MediaRecorder&&MediaRecorder.isTypeSupported(t))return t}catch(e){}}return ''}
-function startRec(){
+function startRec(){menu(false);
   let n=3;const el=$('count');el.style.display='grid';el.textContent=n;
   const tick=setInterval(()=>{n--;if(n>0){el.textContent=n;return}clearInterval(tick);el.style.display='none';
     chunks=[];const type=pick();rec=new MediaRecorder(stream,type?{mimeType:type,videoBitsPerSecond:8000000,audioBitsPerSecond:192000}:{});
@@ -102,7 +114,11 @@ function finish(){
 }
 $('rec').onclick=()=>{if(!stream)return; if(rec&&rec.state==='recording')stopRec(); else startRec()};
 $('again').onclick=()=>{$('done').style.display='none'};
-tx.onclick=()=>{if(rec&&rec.state==='recording'){run=!run;last=0}};
+const menu=v=>document.body.classList.toggle('menu',v);
+$('more').onclick=e=>{e.stopPropagation();menu(true)};
+tx.onclick=e=>{e.stopPropagation();if(rec&&rec.state==='recording'){run=!run;last=0}else menu()};
+cam.onclick=()=>{if(!(rec&&rec.state==='recording'))menu()};
+$('prompt').onclick=()=>{if(!(rec&&rec.state==='recording'))menu()};
 $('top').onclick=()=>{sc.scrollTop=0};
 $('sel').onchange=e=>{ch=+e.target.value;store.set('ch',ch);render()};
 $('next').onclick=()=>{ch=(ch+1)%CH.length;$('sel').value=ch;store.set('ch',ch);render()};
