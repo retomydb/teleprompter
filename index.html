@@ -43,10 +43,13 @@ input[type=range]{width:90px;accent-color:var(--acc)}
 <div id="time">0:00</div>
 <div id="count"></div>
 <div id="bar">
- <select id="sel" class="hide-rec" aria-label="Chapter"></select>
- <label class="hide-rec">Speed <input id="spd" type="range" min="10" max="120" value="40"></label>
+ <label class="hide-rec">Chapter <select id="sel" aria-label="Chapter" style="background:#333;border-radius:16px;min-height:36px"></select></label>
+ <button id="next" class="hide-rec">Next chapter ▶</button>
+ <label class="hide-rec">Speed <input id="spd" type="range" min="3" max="60" value="18"></label>
+ <button id="slow" aria-label="Slower">− slower</button>
  <button id="rec" aria-label="Record"><i></i></button>
  <label class="hide-rec">Text <input id="size" type="range" min="18" max="60" value="28"></label>
+ <button id="fast" aria-label="Faster">faster +</button>
  <button id="flip" class="hide-rec">Flip camera</button>
  <button id="top" class="hide-rec">Restart</button>
 </div>
@@ -59,7 +62,7 @@ const $=i=>document.getElementById(i), sc=$('scroll'), tx=$('text'), cam=$('cam'
 const store={get(k,d){try{const v=localStorage.getItem('tpc_'+k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem('tpc_'+k,JSON.stringify(v))}catch(e){}}};
 let ch=+store.get('ch',0), stream=null, facing='user', rec=null, chunks=[], run=false, last=0, acc=0, t0=0, blob=null, wl=null;
 $('sel').innerHTML=CH.map((c,i)=>'<option value="'+i+'"></option>').join('');
-[...$('sel').options].forEach((o,i)=>o.textContent=CH[i].t);
+[...$('sel').options].forEach((o,i)=>o.textContent=(i?i+'. ':'0. ')+CH[i].t.replace(/^Chapter \d+ · /,''));
 function render(){const c=CH[ch];tx.innerHTML='<h2></h2>'+c.l.map((l,i)=>'<p><span class="n">'+(i+1)+'</span><span class="l"></span></p>').join('');
   tx.querySelector('h2').textContent=c.t; tx.querySelectorAll('.l').forEach((s,i)=>s.textContent=c.l[i]); pad(); sc.scrollTop=0}
 function pad(){const h=sc.clientHeight;tx.style.paddingTop=(h*.28)+'px';tx.style.paddingBottom=(h*.9)+'px'}
@@ -102,8 +105,11 @@ $('again').onclick=()=>{$('done').style.display='none'};
 tx.onclick=()=>{if(rec&&rec.state==='recording'){run=!run;last=0}};
 $('top').onclick=()=>{sc.scrollTop=0};
 $('sel').onchange=e=>{ch=+e.target.value;store.set('ch',ch);render()};
-$('size').oninput=size;$('spd').oninput=()=>store.set('spd',$('spd').value);
-$('sel').value=ch;$('size').value=store.get('size',28);$('spd').value=store.get('spd',40);size();render();requestAnimationFrame(frame);
+$('next').onclick=()=>{ch=(ch+1)%CH.length;$('sel').value=ch;store.set('ch',ch);render()};
+$('size').oninput=size;$('spd').oninput=()=>store.set('spd2',$('spd').value);
+const nudge=d=>{$('spd').value=Math.max(3,Math.min(60,+$('spd').value+d));store.set('spd2',$('spd').value);$('time').dataset.s=$('spd').value};
+$('slow').onclick=()=>nudge(-3);$('fast').onclick=()=>nudge(3);
+$('sel').value=ch;$('size').value=store.get('size',28);$('spd').value=store.get('spd2',18);size();render();requestAnimationFrame(frame);
 }
 </script>
 </body></html>
