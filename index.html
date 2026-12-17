@@ -60,6 +60,7 @@ body.recording #bar>#slow,body.recording #bar>#fast{display:inline-block}
  <button id="rec" aria-label="Record"><i></i></button>
  <button id="more" aria-label="Show menu">⋯</button>
  <label class="hide-rec">Text <input id="size" type="range" min="18" max="60" value="28"></label>
+ <label class="hide-rec">Mic boost <select id="boost"><option value="1">1x</option><option value="2">2x</option><option value="3">3x</option><option value="4">4x</option><option value="6">6x</option><option value="8">8x</option></select> <span id="lvl" style="display:inline-block;width:60px;height:8px;background:#333;vertical-align:middle;border-radius:4px;overflow:hidden"><span id="lvlb" style="display:block;height:100%;width:0;background:#3c3"></span></span></label>
  <button id="fast" aria-label="Faster">faster +</button>
  <button id="flip" class="hide-rec">Flip camera</button>
  <button id="top" class="hide-rec">Restart</button>
@@ -85,26 +86,39 @@ function frame(t){if(run){const dt=last?(t-last)/1000:0;acc+=dt*$('spd').value;c
   last=t; if(rec&&rec.state==='recording'){const s=Math.floor((Date.now()-t0)/1000);$('time').textContent=Math.floor(s/60)+':'+String(s%60).padStart(2,'0')}
   requestAnimationFrame(frame)}
 async function camOn(){
-  if(stream) stream.getTracks().forEach(t=>t.stop());
+  if(raw) raw.getTracks().forEach(t=>t.stop()); if(stream) stream.getTracks().forEach(t=>t.stop());
   const v={facingMode:facing,width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30}};
-  const a={echoCancellation:false,noiseSuppression:true,autoGainControl:false};
-  stream=await navigator.mediaDevices.getUserMedia({video:v,audio:a});
-  cam.srcObject=stream; cam.classList.toggle('back',facing!=='user');
+  const a={echoCancellation:false,noiseSuppression:true,autoGainControl:true,channelCount:1};
+  raw=await navigator.mediaDevices.getUserMedia({video:v,audio:a});
+  cam.srcObject=new MediaStream(raw.getVideoTracks()); cam.muted=true; cam.classList.toggle('back',facing!=='user');
+  stream=raw;
+  // Louder voice: mic -> gain (Mic boost) -> compressor/limiter -> recorded track. The raw phone mic is quiet.
+  try{const AC=window.AudioContext||window.webkitAudioContext; if(!actx)actx=new AC(); if(actx.state==='suspended')await actx.resume();
+    const src=actx.createMediaStreamSource(raw); gainN=actx.createGain(); gainN.gain.value=+$('boost').value;
+    const comp=actx.createDynamicsCompressor(); comp.threshold.value=-18; comp.knee.value=6; comp.ratio.value=6; comp.attack.value=0.003; comp.release.value=0.2;
+    const lim=actx.createDynamicsCompressor(); lim.threshold.value=-2; lim.knee.value=0; lim.ratio.value=20; lim.attack.value=0.001; lim.release.value=0.05;
+    an=actx.createAnalyser(); an.fftSize=1024; const dst=actx.createMediaStreamDestination();
+    src.connect(gainN); gainN.connect(comp); comp.connect(lim); lim.connect(an); lim.connect(dst);
+    const at=dst.stream.getAudioTracks()[0]; if(at) stream=new MediaStream([...raw.getVideoTracks(),at]);
+  }catch(e){stream=raw}
 }
-$('go').onclick=async()=>{try{const de=document.documentElement;(de.requestFullscreen||de.webkitRequestFullscreen)?.call(de)?.catch?.(()=>{})}catch(e){}
+let raw=null, actx=null, gainN=null, an=null; const lvbuf=new Float32Array(1024);
+$('boost').value=String(store.get('boost',3)); $('boost').onchange=()=>{store.set('boost',+$('boost').value); if(gainN)gainN.gain.value=+$('boost').value};
+setInterval(()=>{if(!an)return; an.getFloatTimeDomainData(lvbuf); let m=0; for(const x of lvbuf)m=Math.max(m,Math.abs(x)); const b=$('lvlb'); b.style.width=Math.min(100,m*100)+'%'; b.style.background=m>.95?'#e33':m>.3?'#3c3':'#cc3'},100);
+$('go').onclick=async()=>{try{const AC=window.AudioContext||window.webkitAudioContext; if(!actx)actx=new AC(); actx.resume();}catch(e){}try{const de=document.documentElement;(de.requestFullscreen||de.webkitRequestFullscreen)?.call(de)?.catch?.(()=>{})}catch(e){}
   try{await camOn();$('start').style.display='none'}catch(e){$('err').textContent='The camera could not start: '+(e.name||e)+'. Check that this page is allowed to use the camera and microphone in your browser settings.'}};
 $('flip').onclick=async()=>{facing=facing==='user'?'environment':'user';try{await camOn()}catch(e){}};
 function pick(){const m=['video/mp4;codecs=avc1.42E01E,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'];
   for(const t of m){try{if(window.MediaRecorder&&MediaRecorder.isTypeSupported(t))return t}catch(e){}}return ''}
-function startRec(){menu(false);
+function startRec(){menu(false); try{actx&&actx.state!=='running'&&actx.resume()}catch(e){}
   let n=3;const el=$('count');el.style.display='grid';el.textContent=n;
   const tick=setInterval(()=>{n--;if(n>0){el.textContent=n;return}clearInterval(tick);el.style.display='none';
     chunks=[];const type=pick();rec=new MediaRecorder(stream,type?{mimeType:type,videoBitsPerSecond:8000000,audioBitsPerSecond:192000}:{});
-    rec.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};rec.onstop=finish;rec.start(1000);t0=Date.now();
+    liveId=String(Date.now());liveN=0;liveMime=rec.mimeType||type||'video/mp4';{const ty=liveMime.split(';')[0];livePut(liveId+'|meta',{type:ty,name:'tutorial-'+String(ch).padStart(2,'0')+'-'+new Date().toTimeString().slice(0,8).replace(/:/g,'')+'.'+(ty.includes('mp4')?'mp4':'webm')})}rec.ondataavailable=e=>{if(e.data&&e.data.size){chunks.push(e.data);livePut(liveId+'|'+String(liveN++).padStart(6,'0'),e.data)}};rec.onstop=finish;rec.start(1000);t0=Date.now();
     run=true;last=0;document.body.classList.add('recording');$('rec').classList.add('on');try{navigator.wakeLock?.request('screen').then(w=>wl=w).catch(()=>{})}catch(e){}},800);
 }
 function stopRec(){run=false;if(rec&&rec.state!=='inactive')rec.stop();document.body.classList.remove('recording');$('rec').classList.remove('on')}
-let DB=null; function db(){return new Promise((res)=>{try{const r=indexedDB.open('prompter',1);r.onupgradeneeded=()=>r.result.createObjectStore('takes',{keyPath:'name'});r.onsuccess=()=>res(DB=r.result);r.onerror=()=>res(null)}catch(e){res(null)}})}
+let DB=null; function db(){return new Promise((res)=>{try{const r=indexedDB.open('prompter',2);r.onupgradeneeded=()=>{const d=r.result;if(!d.objectStoreNames.contains('takes'))d.createObjectStore('takes',{keyPath:'name'});if(!d.objectStoreNames.contains('live'))d.createObjectStore('live')};r.onsuccess=()=>res(DB=r.result);r.onerror=()=>res(null)}catch(e){res(null)}})}
 async function keep(name,blob){try{const d=DB||await db();if(!d)return;const tx=d.transaction('takes','readwrite');tx.objectStore('takes').put({name,blob,t:Date.now()})}catch(e){}}
 async function list(){try{const d=DB||await db();if(!d)return[];return await new Promise(r=>{const q=d.transaction('takes').objectStore('takes').getAll();q.onsuccess=()=>r(q.result||[]);q.onerror=()=>r([])})}catch(e){return[]}}
 async function saveFile(name,blob){
@@ -112,11 +126,28 @@ async function saveFile(name,blob){
   if(navigator.canShare&&navigator.canShare({files:[f]})){try{await navigator.share({files:[f]});return 'shared'}catch(e){if(e&&e.name==='AbortError')return 'cancel'}}
   const a=$('save'); a.href=URL.createObjectURL(blob); a.download=name; a.click(); return 'download';
 }
+
+// LIVE SAVE: every second of the recording is written to the phone's storage while you talk,
+// so a crash, a phone call, a locked screen or a closed tab can't lose the take. Recovered on next open.
+let liveId=null, liveN=0, liveMime='';
+async function livePut(key,val){try{const d=DB||await db();if(!d)return;d.transaction('live','readwrite').objectStore('live').put(val,key)}catch(e){}}
+async function liveAll(){try{const d=DB||await db();if(!d)return[];return await new Promise(r=>{const st=d.transaction('live').objectStore('live');const ks=st.getAllKeys(),vs=st.getAll();vs.onsuccess=()=>r((ks.result||[]).map((k,i)=>[k,vs.result[i]]));vs.onerror=()=>r([])})}catch(e){return[]}}
+async function liveClear(id){try{const d=DB||await db();if(!d)return;d.transaction('live','readwrite').objectStore('live').delete(IDBKeyRange.bound(id+'|',id+'|\uffff'))}catch(e){}}
+async function recover(){const all=await liveAll(); const g={};
+  for(const [k,v] of all){const [id,part]=String(k).split('|'); (g[id]=g[id]||{parts:[],meta:null}); if(part==='meta')g[id].meta=v; else g[id].parts.push([+part,v])}
+  let n=0; for(const id in g){if(id===liveId)continue; const x=g[id]; if(!x.parts.length){liveClear(id);continue}
+    x.parts.sort((a,b)=>a[0]-b[0]); const type=(x.meta&&x.meta.type)||x.parts[0][1].type||'video/mp4';
+    const name=((x.meta&&x.meta.name)||('tutorial-'+id)).replace(/(\.[a-z0-9]+)$/,'-recovered$1');
+    await keep(name,new Blob(x.parts.map(p=>p[1]),{type:type.split(';')[0]})); liveClear(id); n++}
+  if(n){const t=$('err')||document.body; try{alert(n+' unfinished recording'+(n>1?'s were':' was')+' recovered. Open the menu (...) and tap My takes to save '+(n>1?'them':'it')+'.')}catch(e){}}}
+setTimeout(recover,800);
+document.addEventListener('visibilitychange',()=>{try{if(document.hidden&&rec&&rec.state==='recording')rec.requestData()}catch(e){}});
+addEventListener('pagehide',()=>{try{if(rec&&rec.state==='recording')rec.requestData()}catch(e){}});
 let cur=null;
 function finish(){
   const type=(rec.mimeType||chunks[0]?.type||'video/mp4').split(';')[0];blob=new Blob(chunks,{type});
   const ext=type.includes('mp4')?'mp4':'webm', name='tutorial-'+String(ch).padStart(2,'0')+'-'+new Date().toTimeString().slice(0,8).replace(/:/g,'')+'.'+ext;
-  cur={name,blob}; keep(name,blob);
+  cur={name,blob}; const lid=liveId; keep(name,blob).then(()=>{if(lid)liveClear(lid)}); liveId=null;
   $('pv').src=URL.createObjectURL(blob);
   $('hint').textContent=(navigator.canShare?'Tap Save video. In the menu that opens, choose "Save Video" (iPhone) or "Save" / "Download" (Android). Cancel only closes the menu.':'Tap Save video to download it.');
   $('done').style.display='grid';
